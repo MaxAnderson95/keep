@@ -28,7 +28,7 @@ jobs:
           VP_VERSION: 0.1.24
           VP_INSTALLER_SHA256: e79e48da3b2817c179f581c943e2e1ccf0c690d32d0ed11b8cbfbebd7196918f
         run: |
-          curl -fsSL https://vite.plus -o /tmp/vp-install.sh
+          curl -fsSL https://raw.githubusercontent.com/voidzero-dev/vite-plus/2a8aba3f1414c41431166d6c7d8f109c8fd75a78/packages/cli/install.sh -o /tmp/vp-install.sh
           echo "${VP_INSTALLER_SHA256}  /tmp/vp-install.sh" | sha256sum -c -
           bash /tmp/vp-install.sh
           echo "$HOME/.vite-plus/bin" >> "$GITHUB_PATH"

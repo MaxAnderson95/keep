@@ -46,7 +46,7 @@ func (s *Server) authed(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 			return
 		}
-		if method == authCookie && isMutation(r.Method) && !sameOrigin(r) {
+		if method == authCookie && isMutation(r.Method) && !s.sameOrigin(r) {
 			writeErr(w, http.StatusForbidden, "cross_origin", "cross-origin request rejected")
 			return
 		}
@@ -66,8 +66,11 @@ func isMutation(method string) bool {
 // origin. Browsers always send Origin and/or Sec-Fetch-Site on cross-origin
 // requests; a request carrying neither did not come from a browser page and
 // is rejected for cookie-authenticated mutations.
-func sameOrigin(r *http.Request) bool {
+func (s *Server) sameOrigin(r *http.Request) bool {
 	if origin := r.Header.Get("Origin"); origin != "" {
+		if s.isExternalHost(r.Host) {
+			return strings.EqualFold(origin, "https://"+s.externalHost)
+		}
 		u, err := url.Parse(origin)
 		if err != nil {
 			return false
@@ -83,11 +86,11 @@ func sameOrigin(r *http.Request) bool {
 
 // loginOriginOK applies the same-origin check to login endpoints when an
 // Origin header is present (login CSRF); header-less clients (curl) pass.
-func loginOriginOK(r *http.Request) bool {
+func (s *Server) loginOriginOK(r *http.Request) bool {
 	if r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == "" {
 		return true
 	}
-	return sameOrigin(r)
+	return s.sameOrigin(r)
 }
 
 // setSessionCookie mints a fresh session for the client. Secure is set when
@@ -100,7 +103,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(sessionTTL / time.Second),
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   requestIsHTTPS(r),
+		Secure:   s.requestIsHTTPS(r),
 	})
 }
 
@@ -110,7 +113,10 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request) {
 // serve binds loopback by default, but --host is operator-configurable, and a
 // routable client asserting the header must not be able to flip the Secure
 // cookie flag or the WebAuthn origin scheme.
-func requestIsHTTPS(r *http.Request) bool {
+func (s *Server) requestIsHTTPS(r *http.Request) bool {
+	if s.externalHost != "" {
+		return s.isExternalHost(r.Host) || r.TLS != nil
+	}
 	if r.TLS != nil {
 		return true
 	}
@@ -126,7 +132,7 @@ func requestIsHTTPS(r *http.Request) bool {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !loginOriginOK(r) {
+	if !s.loginOriginOK(r) {
 		writeErr(w, http.StatusForbidden, "cross_origin", "cross-origin request rejected")
 		return
 	}
@@ -155,7 +161,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// Logout needs no auth (an expired session should still clear its
 	// cookie), but a cross-origin page must not be able to log the phone
 	// out.
-	if !loginOriginOK(r) {
+	if !s.loginOriginOK(r) {
 		writeErr(w, http.StatusForbidden, "cross_origin", "cross-origin request rejected")
 		return
 	}
@@ -166,7 +172,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   requestIsHTTPS(r),
+		Secure:   s.requestIsHTTPS(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

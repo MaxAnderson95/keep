@@ -13,6 +13,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,27 +23,29 @@ import (
 // but New rejects the combination where both are empty (the UI would be
 // unreachable and no passkey could ever be registered).
 type Options struct {
-	ConfigPath  string // Config to load per request ("" = keep's default)
-	Version     string // build version, surfaced in /api/v1/meta
-	Commit      string // build commit, surfaced in /api/v1/meta
-	Host        string // listen address, e.g. 127.0.0.1
-	Port        int    // listen port
-	Password    string // KEEP_SERVE_PASSWORD; browser login
-	Token       string // KEEP_SERVE_TOKEN; bearer auth for scripting
-	SelfService string // KEEP_SERVICE; the Service running this server, "" if none
-	StatePath   string // state file path ("" = DefaultStatePath)
-	StaticFS    fs.FS  // built SPA (nil = API-only, UI reports not built)
-	Logger      *slog.Logger
+	ConfigPath     string // Config to load per request ("" = keep's default)
+	Version        string // build version, surfaced in /api/v1/meta
+	Commit         string // build commit, surfaced in /api/v1/meta
+	Host           string // listen address, e.g. 127.0.0.1
+	Port           int    // listen port
+	ExternalOrigin string // optional HTTPS origin of a Host-preserving tunnel
+	Password       string // KEEP_SERVE_PASSWORD; browser login
+	Token          string // KEEP_SERVE_TOKEN; bearer auth for scripting
+	SelfService    string // KEEP_SERVICE; the Service running this server, "" if none
+	StatePath      string // state file path ("" = DefaultStatePath)
+	StaticFS       fs.FS  // built SPA (nil = API-only, UI reports not built)
+	Logger         *slog.Logger
 }
 
 // Server is the keep serve HTTP server.
 type Server struct {
-	opts       Options
-	log        *slog.Logger
-	store      *StateStore
-	codec      sessionCodec
-	ceremonies *ceremonyStore
-	newOrch    func() (orchestrator, error)
+	opts         Options
+	log          *slog.Logger
+	store        *StateStore
+	codec        sessionCodec
+	ceremonies   *ceremonyStore
+	newOrch      func() (orchestrator, error)
+	externalHost string
 }
 
 // New validates opts, opens (creating if needed) the state file, and returns
@@ -48,6 +53,24 @@ type Server struct {
 func New(opts Options) (*Server, error) {
 	if opts.Password == "" && opts.Token == "" {
 		return nil, errors.New("serve requires KEEP_SERVE_PASSWORD (and optionally KEEP_SERVE_TOKEN) in its environment")
+	}
+	var externalHost string
+	if opts.ExternalOrigin != "" {
+		u, err := url.Parse(opts.ExternalOrigin)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+			u.Path != "" || strings.ContainsAny(opts.ExternalOrigin, "?#") || strings.HasSuffix(u.Host, ":") {
+			return nil, errors.New("external origin must be an HTTPS origin without credentials, path, query, or fragment")
+		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.ParseUint(port, 10, 16)
+			if err != nil || n == 0 {
+				return nil, errors.New("external origin has an invalid port")
+			}
+		}
+		externalHost = strings.ToLower(u.Host)
+		if u.Port() == "443" {
+			externalHost = strings.TrimSuffix(externalHost, ":443")
+		}
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -65,11 +88,12 @@ func New(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("opening serve state: %w", err)
 	}
 	s := &Server{
-		opts:       opts,
-		log:        opts.Logger,
-		store:      store,
-		codec:      sessionCodec{key: store.SigningKey()},
-		ceremonies: newCeremonyStore(),
+		opts:         opts,
+		externalHost: externalHost,
+		log:          opts.Logger,
+		store:        store,
+		codec:        sessionCodec{key: store.SigningKey()},
+		ceremonies:   newCeremonyStore(),
 	}
 	s.newOrch = s.defaultOrchestrator
 	return s, nil
@@ -117,7 +141,26 @@ func (s *Server) Handler() http.Handler {
 	// Everything else is the SPA.
 	mux.Handle("/", s.staticHandler())
 
-	return s.logRequests(mux)
+	if s.externalHost == "" {
+		return s.logRequests(mux)
+	}
+	return s.logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.isExternalHost(r.Host) {
+			host, port, err := net.SplitHostPort(r.Host)
+			if err != nil || port != strconv.Itoa(s.opts.Port) || !(strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()) {
+				writeErr(w, http.StatusForbidden, "unknown_host", "unrecognized request host")
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}))
+}
+
+func (s *Server) isExternalHost(host string) bool {
+	if _, port, err := net.SplitHostPort(host); err == nil && port == "443" {
+		host = strings.TrimSuffix(host, ":443")
+	}
+	return s.externalHost != "" && strings.EqualFold(host, s.externalHost)
 }
 
 // ListenAndServe runs the server until ctx is canceled, then drains in-flight

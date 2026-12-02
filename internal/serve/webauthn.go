@@ -43,12 +43,15 @@ func (s *Server) waCurrentUser() waUser {
 // (ADR-0005), so deriving the RP from the request keeps both cases working.
 func (s *Server) relyingParty(r *http.Request) (*webauthn.WebAuthn, error) {
 	host := r.Host
+	if s.isExternalHost(host) {
+		host = s.externalHost
+	}
 	hostname := host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		hostname = h
 	}
 	scheme := "http"
-	if requestIsHTTPS(r) {
+	if s.requestIsHTTPS(r) {
 		scheme = "https"
 	}
 	return webauthn.New(&webauthn.Config{
@@ -198,7 +201,7 @@ func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
-	if !loginOriginOK(r) {
+	if !s.loginOriginOK(r) {
 		writeErr(w, http.StatusForbidden, "cross_origin", "cross-origin request rejected")
 		return
 	}
@@ -224,7 +227,7 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
-	if !loginOriginOK(r) {
+	if !s.loginOriginOK(r) {
 		writeErr(w, http.StatusForbidden, "cross_origin", "cross-origin request rejected")
 		return
 	}

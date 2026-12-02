@@ -26,8 +26,15 @@ boilerplate with a single declarative config and verbs that actually behave:
   tail logs, and diagnose problems.
 - bare `keep` — open the TUI.
 - `keep serve` — a phone-first web UI plus a scriptable JSON API (`/api/v1`) over the same
-  verbs, designed to run as a keep service itself and sit behind Tailscale. Password + passkey
+  verbs, designed to run as a keep service itself. Password + passkey
   (WebAuthn) + bearer-token auth. See [docs/prd-web.md](./docs/prd-web.md).
+
+For an HTTPS tunnel that preserves the public `Host`, forward to `127.0.0.1:4098`
+and set `KEEP_SERVE_EXTERNAL_ORIGIN` (or `keep serve --external-origin`) to the
+exact public origin, for example `https://keep.example.com`. Keep uses that
+origin for passkeys and secure session cookies without relying on forwarding
+headers. The loopback URL remains available. Sign in with the password and
+register a new passkey after changing hostnames.
 
 ## Supported platforms
 

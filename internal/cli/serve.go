@@ -30,20 +30,22 @@ func cmdServe(bi BuildInfo) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "host", Value: "127.0.0.1", Usage: "address to listen on"},
 			&cli.IntFlag{Name: "port", Value: 4098, Usage: "port to listen on"},
+			&cli.StringFlag{Name: "external-origin", EnvVars: []string{"KEEP_SERVE_EXTERNAL_ORIGIN"}, Usage: "exact public HTTPS origin when serving through a tunnel"},
 		},
 		Action: func(c *cli.Context) error {
 			logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 			srv, err := serve.New(serve.Options{
-				ConfigPath:  configPath(c),
-				Version:     bi.Version,
-				Commit:      bi.Commit,
-				Host:        c.String("host"),
-				Port:        c.Int("port"),
-				Password:    os.Getenv("KEEP_SERVE_PASSWORD"),
-				Token:       os.Getenv("KEEP_SERVE_TOKEN"),
-				SelfService: os.Getenv("KEEP_SERVICE"),
-				StaticFS:    web.DistFS(),
-				Logger:      logger,
+				ConfigPath:     configPath(c),
+				Version:        bi.Version,
+				Commit:         bi.Commit,
+				Host:           c.String("host"),
+				Port:           c.Int("port"),
+				ExternalOrigin: c.String("external-origin"),
+				Password:       os.Getenv("KEEP_SERVE_PASSWORD"),
+				Token:          os.Getenv("KEEP_SERVE_TOKEN"),
+				SelfService:    os.Getenv("KEEP_SERVICE"),
+				StaticFS:       web.DistFS(),
+				Logger:         logger,
 			})
 			if err != nil {
 				return err
